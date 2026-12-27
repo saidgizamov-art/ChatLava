@@ -23,7 +23,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -34,60 +33,83 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Find project ZIP
+        shell: bash
         run: |
-          if [ -f "LavaChat-Android-FIXED-JVM17.zip" ]; then
-            ZIP_FILE="LavaChat-Android-FIXED-JVM17.zip"
-          elif [ -f "LavaChat-Android-FIXED.zip" ]; then
-            ZIP_FILE="LavaChat-Android-FIXED.zip"
-          else
+          ZIP_FILE=""
+
+          for file in \
+            LavaChat-Android-FIXED-JVM17.zip \
+            LavaChat-Android-FIXED.zip; do
+            if [ -f "$file" ]; then
+              ZIP_FILE="$file"
+              break
+            fi
+          done
+
+          if [ -z "$ZIP_FILE" ]; then
             ZIP_FILE=$(find . -maxdepth 1 -type f -name "*.zip" | head -n 1)
           fi
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: Project ZIP not found!"
-            echo "Files in repository:"
+            echo "ERROR: ZIP archive not found!"
             ls -la
             exit 1
           fi
 
-          echo "Found archive: $ZIP_FILE"
-          echo "ZIP_FILE=$ZIP_FILE" >> $GITHUB_ENV
+          echo "Using archive: $ZIP_FILE"
+          echo "ZIP_FILE=$ZIP_FILE" >> "$GITHUB_ENV"
 
       - name: Extract project
         run: |
           mkdir -p extracted
           unzip -o "$ZIP_FILE" -d extracted
+          echo "Extracted project:"
+          find extracted -maxdepth 3 -type f | head -100
 
-          echo "Extracted files:"
-          ls -la extracted
-
-      - name: Find Android project
+      - name: Locate Gradle project
+        shell: bash
         run: |
-          PROJECT_DIR=$(find extracted -type f -name "settings.gradle.kts" -printf '%h\n' | head -n 1)
+          PROJECT_DIR=$(find extracted -type f \
+            \( -name "settings.gradle.kts" -o -name "settings.gradle" \) \
+            -printf '%h\n' | head -n 1)
 
           if [ -z "$PROJECT_DIR" ]; then
-            PROJECT_DIR=$(find extracted -type f -name "settings.gradle" -printf '%h\n' | head -n 1)
-          fi
-
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: Android project not found!"
-            find extracted -maxdepth 4 -type f
+            echo "ERROR: settings.gradle(.kts) not found!"
             exit 1
           fi
 
-          echo "Project directory: $PROJECT_DIR"
-          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+          if [ ! -d "$PROJECT_DIR/app" ]; then
+            echo "ERROR: app directory not found in $PROJECT_DIR"
+            find "$PROJECT_DIR" -maxdepth 3 -type f
+            exit 1
+          fi
 
-      - name: Build debug APK
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project: $PROJECT_DIR"
+
+      - name: Build APK
+        shell: bash
         run: |
           cd "$PROJECT_DIR"
 
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
-            ./gradlew assembleDebug --stacktrace
+            ./gradlew assembleDebug --no-daemon --stacktrace
           else
-            gradle assembleDebug --stacktrace
+            gradle assembleDebug --no-daemon --stacktrace
           fi
+
+      - name: Verify APK
+        run: |
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK was not generated!"
+            find "$PROJECT_DIR" -name "*.apk"
+            exit 1
+          fi
+
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
